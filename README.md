@@ -26,7 +26,7 @@ Queue: `~/Code/_work/inbox/queue.md`, one line per item: `- [ ]` pending, `- [~]
 Needs: macOS or Linux, `python3`, Claude Code with mods (plugins with a hooks module). Starting sessions and Remote Control need the Claude desktop app (Code tab).
 
 ```bash
-git clone https://github.com/<you>/adhd-workflow-bridge ~/Code/adhd-workflow-bridge
+git clone https://github.com/m0hamedb3ngab5ia/adhd-workflow-bridge ~/Code/adhd-workflow-bridge
 ~/Code/adhd-workflow-bridge/install.sh
 ```
 
