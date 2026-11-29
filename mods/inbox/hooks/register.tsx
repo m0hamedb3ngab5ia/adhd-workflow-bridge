@@ -4,6 +4,7 @@ import type { Register } from 'claude-code'
 // Set at session.start from $INBOX_DIR or ~/Code/_work/inbox (a reload re-runs session.start).
 let DIR = ''
 let QUEUE = ''
+let HOME = ''
 
 async function readQueue($: any): Promise<string> {
   try {
@@ -68,8 +69,7 @@ async function voiceNotes($: any, text: string): Promise<string[]> {
   if (DRAFT.test(text) && !NOT_PROSE.test(text)) {
     let stale = false
     try {
-      const env = await $.process.hookEnv()
-      stale = (await $.process.run([`${env.HOME}/.claude/bin/voice-measure`, '--stale'])).exitCode === 3
+      stale = (await $.process.run([`${HOME}/.claude/bin/voice-measure`, '--stale'])).exitCode === 3
     } catch {}
     out.push(
       '[voice: if this asks for text the user will send as themselves, follow the voice skill (Draft section: read ~/.claude/voice/style.md, check with voice-measure).' +
@@ -82,8 +82,9 @@ async function voiceNotes($: any, text: string): Promise<string[]> {
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
-    const env = await $.process.hookEnv()
-    DIR = env.INBOX_DIR || `${env.HOME}/Code/_work/inbox`
+    // hookEnv() carries only CLAUDE_* names, not HOME or INBOX_DIR: ask a shell.
+    const sh = await $.process.run(['/bin/sh', '-c', 'printf "%s\\n%s" "$HOME" "${INBOX_DIR:-$HOME/Code/_work/inbox}"'])
+    ;[HOME, DIR] = sh.stdout.split('\n')
     QUEUE = `${DIR}/queue.md`
     await $.command.register({
       name: 'task',
