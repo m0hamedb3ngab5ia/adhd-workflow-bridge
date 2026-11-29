@@ -1,0 +1,1 @@
+{ "name": "adhd-workflow-bridge", "owner": { "name": "adhd-workflow-bridge" }, "plugins": [{ "name": "inbox", "source": "./inbox" }] }

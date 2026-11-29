@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Inbox telemetry: is the brain-dump inbox working?
+
+Reads ~/Code/_work/inbox/queue.md (written by ~/.claude/hooks/inbox-capture.py and the
+`inbox` mod) plus chat transcript sizes per repo (chat bloat).
+Repos: $INBOX_REPOS (comma list, e.g. "api,web"); unset = every repo under ~/Code.
+  inbox-report            print the report
+  inbox-report --push     also push a short summary to ntfy (~/.claude/ntfy-notify.conf)
+  inbox-report --baseline save today's transcript stats to compare against later
+"""
+import json, os, statistics, subprocess, sys, time
+from collections import Counter
+
+H = os.path.expanduser
+DIR = os.environ.get("INBOX_DIR", H("~/Code/_work/inbox"))
+QUEUE, BASE, ARR = (os.path.join(DIR, f) for f in ("queue.md", "baseline.json", "arrivals.log"))
+REPOS = tuple(r for r in os.environ.get("INBOX_REPOS", "").split(",") if r)
+STATE = {"[ ]": "pending", "[~]": "dispatched", "[x]": "done"}
+
+
+def items():
+    out = []
+    for line in open(QUEUE) if os.path.exists(QUEUE) else []:
+        if not line.startswith("- ["):
+            continue
+        parts = [p.strip() for p in line[6:].split("|")]
+        if len(parts) < 5:
+            continue
+        out.append({"state": STATE.get(line[2:5], "?"), "id": parts[0], "when": parts[1],
+                    "where": parts[2], "source": "/task" if parts[3] == "/task" else "mid-turn",
+                    "text": parts[4][:70]})
+    return out
+
+
+def transcripts(days=7):
+    """{repo: [MB of transcripts touched in the last `days`]}."""
+    root, cut, res = H("~/.claude/projects"), time.time() - days * 86400, {r: [] for r in REPOS}
+    for d in os.listdir(root):
+        name = d.split("-Code-", 1)[1].split("--")[0] if "-Code-" in d else None
+        repo = next((r for r in REPOS if name == r), None) if REPOS else name
+        if not repo:
+            continue
+        res.setdefault(repo, [])
+        for f in os.listdir(os.path.join(root, d)):
+            p = os.path.join(root, d, f)
+            if f.endswith(".jsonl") and os.path.getmtime(p) >= cut:
+                res[repo].append(os.path.getsize(p) / 1e6)
+    return res
+
+
+def stats(sizes):
+    return {"chats": len(sizes), "median_mb": round(statistics.median(sizes), 1) if sizes else 0,
+            "max_mb": round(max(sizes), 1) if sizes else 0}
+
+
+def main():
+    t = {r: stats(s) for r, s in transcripts().items()}
+    if "--baseline" in sys.argv:
+        json.dump({"date": time.strftime("%Y-%m-%d"), "transcripts": t}, open(BASE, "w"), indent=1)
+        print("baseline saved:", t)
+        return
+    its = items()
+    st, src, where = Counter(i["state"] for i in its), Counter(i["source"] for i in its), Counter(i["where"] for i in its)
+    stale = [i for i in its if i["state"] == "pending" and i["when"] < time.strftime("%Y-%m-%d", time.localtime(time.time() - 2 * 86400))]
+    lines = [f"Inbox items: {len(its)} ({dict(st)}); sources {dict(src)}",
+             f"By folder: {dict(where.most_common(6))}",
+             f"Pending >2 days: {len(stale)}" + "".join(f"\n  {i['id']} {i['when']} {i['where']}: {i['text']}" for i in stale[:8])]
+    a = list(open(ARR)) if os.path.exists(ARR) else []
+    mid = [l for l in a if "running=true" in l and "meta=false" in l and "cmd=false" in l]
+    lines.append(f"Messages seen by mod: {len(a)}; typed mid-turn (tagged): {len(mid)}; dispatched via mod tool: {src['/task']}")
+    base = json.load(open(BASE)) if os.path.exists(BASE) else None
+    for r in [r for r in sorted(t, key=lambda r: -t[r]["max_mb"]) if t[r]["chats"]][:8]:
+        b = f" (baseline {base['date']}: {base['transcripts'].get(r)})" if base else ""
+        lines.append(f"{r} chats last 7d: {t[r]}{b}")
+    report = "\n".join(lines)
+    print(report)
+    conf = H("~/.claude/ntfy-notify.conf")
+    if "--push" in sys.argv and os.path.exists(conf):
+        url = open(conf).readline().strip()
+        msg = f"{len(its)} items, {st['done']} done, {st['dispatched']} dispatched, {len(stale)} stale. Run: inbox-report"
+        subprocess.run(["curl", "-s", "-H", "Title: Inbox check-in", "-d", msg, url], capture_output=True)
+
+
+if __name__ == "__main__":
+    main()

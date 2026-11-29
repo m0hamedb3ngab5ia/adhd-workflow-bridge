@@ -1,0 +1,5 @@
+## Brain-dump inbox (user brain-dumps, often from phone over Remote Control)
+- Queue: `~/Code/_work/inbox/queue.md` (`- [ ]` pending, `- [~]` dispatched, `- [x]` done). Stop hook `inbox-capture.py` appends mid-turn messages and blocks once; resolve each listed item (done → tick, small → do now, else `start_session` → `[~]` + link, or say it's queued).
+- A dump with several items, or a screenshot/bug unrelated to the current task: write each to the queue first, then one fresh `start_session` per item (`use_worktree: true`, Remote Control on if the user is remote), screenshot paths (`~/.claude/uploads/...`) in the brief. Answer inline only what needs no tools. Reply one line per item with its session link.
+- Session titled "Inbox": dispatch only, never do the work; at start, list pending queue items. The `inbox` mod tags each mid-turn message on arrival: act on the tag then (fold in, or `mcp__inbox__task`), not at the end. Never make the user remember a command; `/task` is optional.
+- Anything built for the user (skill, command, tool) ships with its trigger (hook, mod event, or a when-to-use rule) so it fires without the user remembering it.
