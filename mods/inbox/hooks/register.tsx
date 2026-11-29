@@ -48,6 +48,30 @@ async function dispatch($: any, raw: string): Promise<string> {
     }
   }
 
+// Voice: the user never has to remember the `voice` skill. A note fires when a message asks for
+// text the user will send as themselves, or carries their edit of a draft. False positives cost one line.
+const DRAFT = /\b(draft|write|compose|reply|respond|answer|send|rewrite|word)\b[\s\S]{0,80}\b(e-?mails?|dms?|messages?|notes?|replies|reply|posts?|letters?|linkedin|slack|texts?|comments?|bio|tweets?|threads?|intro|follow-?up)\b/i
+const NOT_PROSE = /\b(commit|pull request|PR description|docstring|readme|function|unit test|code comment|log message|error message)\b/i
+const EDIT = /\b(my version|i (changed|edited|rewrote|tweaked|sent)( it)?|here'?s (how i|what i)|what i actually sent|sent this instead|too (formal|stiff|wordy|casual)|(doesn'?t|does not) sound like me|sound more like me|in my voice)\b/i
+
+async function voiceNotes($: any, text: string): Promise<string[]> {
+  const out: string[] = []
+  if (EDIT.test(text)) out.push('[voice: this looks like the user editing a draft or its tone. Follow the voice skill, Edit section: save the before/after pair, name the differences.]')
+  if (DRAFT.test(text) && !NOT_PROSE.test(text)) {
+    let stale = false
+    try {
+      const env = await $.process.hookEnv()
+      stale = (await $.process.run([`${env.HOME}/.claude/bin/voice-measure`, '--stale'])).exitCode === 3
+    } catch {}
+    out.push(
+      '[voice: if this asks for text the user will send as themselves, follow the voice skill (Draft section: read ~/.claude/voice/style.md, check with voice-measure).' +
+        (stale ? ' Samples or edits changed since the last learn: run its Learn section first.' : '') +
+        ']',
+    )
+  }
+  return out
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const env = await $.process.hookEnv()
@@ -85,14 +109,15 @@ export const register: Register = on => {
       const prev = (await $.fs.exists(log)) ? await $.fs.read(log) : ''
       await $.fs.write(log, prev + `${new Date().toISOString()} running=${running} meta=${!!e.isMeta} cmd=${!!e.command} ${e.text.slice(0, 60).replace(/\s+/g, ' ')}\n`)
     } catch {}
-    if (!running || e.command || e.isMeta || e.text.trimStart().startsWith('<')) return next(e)
-    return next({
-      ...e,
-      text:
-        e.text +
-        '\n\n[inbox: this arrived mid-turn. Decide now, in one line to the user: if it corrects or adds to the current task, fold it in; ' +
-        'if it is separate work (a new bug, screenshot, idea), call mcp__inbox__task with a self-contained brief (include any image paths) and keep going on the current task.]',
-    })
+    if (e.command || e.isMeta || e.text.trimStart().startsWith('<')) return next(e)
+    const notes: string[] = []
+    if (running)
+      notes.push(
+        '[inbox: this arrived mid-turn. Decide now, in one line to the user: if it corrects or adds to the current task, fold it in; ' +
+          'if it is separate work (a new bug, screenshot, idea), call mcp__inbox__task with a self-contained brief (include any image paths) and keep going on the current task.]',
+      )
+    notes.push(...(await voiceNotes($, e.text)))
+    return notes.length ? next({ ...e, text: `${e.text}\n\n${notes.join('\n')}` }) : next(e)
   })
 
   // Band above the prompt: pending inbox items, so nothing is out of sight.

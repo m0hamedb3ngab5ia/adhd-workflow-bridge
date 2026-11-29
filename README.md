@@ -17,6 +17,7 @@ Brain-dump into one chat, often from your phone, and let Claude keep the chats s
 | Dispatch tool `mcp__inbox__task` (mod) | Claude calls it | writes the item to the queue first, then starts a new session (Remote Control follows) with a self-contained brief; screenshot paths (`~/.claude/uploads/...`) go in the brief |
 | Rule (`claude/CLAUDE-snippet.md`) | every session | tells Claude to split multi-item dumps into one session each, and that anything built for you ships with its own trigger |
 | Pending band (mod) | above the prompt | `Inbox: N pending` while anything is waiting |
+| Voice notes (mod) | messages that ask for a draft, or contain your edit of one | point Claude at the `voice` skill; see below |
 | `/task <text>` (mod) | optional | the same dispatch by hand, runs mid-turn without stopping the current work |
 
 Queue: `~/Code/_work/inbox/queue.md`, one line per item: `- [ ]` pending, `- [~]` dispatched, `- [x]` done. Set `INBOX_DIR` to put it elsewhere.
@@ -31,6 +32,17 @@ git clone https://github.com/m0hamedb3ngab5ia/adhd-workflow-bridge ~/Code/adhd-w
 ```
 
 The installer is idempotent. It backs up `~/.claude/settings.json`, adds the Stop hook pointing at the clone, links `inbox-report` into `~/.claude/bin`, installs the mod from the clone (user scope), appends the rule to `~/.claude/CLAUDE.md` once, and saves a baseline. Update with `git pull`, then `/reload-plugins` or a new session.
+
+## Voice: Claude writes like you
+
+Two learning loops, both automatic:
+
+- **From your writing.** Put text you wrote yourself in `~/.claude/voice/samples/<genre>/` (`email`, `message`, `cover-letter`, `post`, ...). `voice-measure --save` computes per-genre numbers: sentence length, contractions, punctuation habits, bullets. The `voice` skill adds openers, closers, recurring words, things you never do, and 5 verbatim anchor sentences to `~/.claude/voice/style.md`. Genres stay separate, because people write emails and cover letters differently.
+- **From your edits.** When you rewrite a Claude draft, the before/after pair is saved to `~/.claude/voice/edits/`. A change you make twice becomes a proposed rule, applied only after you approve it.
+
+Triggers, so you never call it by name: the mod adds a `[voice: ...]` note when a message asks for something you will send as yourself (and says to re-learn first if samples or edits changed), or when it contains your own edit ("my version", "too formal", "what I actually sent"). Before showing a draft, Claude runs `voice-measure --check <genre> <file>`, which flags anything you never do (em-dashes, semicolons, exclamation marks, contractions in a genre where you use none) and sentence length outside ±30% of yours.
+
+Samples and edits stay in `~/.claude/voice` and never go in this repo. The skill copies your style, never the facts in old samples.
 
 ## Is it working?
 

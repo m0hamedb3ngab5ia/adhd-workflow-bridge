@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""Measure writing style so Claude copies how you write from numbers, not guesses.
+
+Voice dir: $VOICE_DIR or ~/.claude/voice
+  samples/<genre>/*   your own writing (email, message, cover-letter, post, ...); .md .txt .eml
+  edits/*.md          before/after pairs of Claude drafts you changed
+  metrics.json        saved per-genre metrics (written by --save)
+
+  voice-measure FILE...             metrics for files (JSON)
+  voice-measure --save              measure every samples/<genre>/ and write metrics.json
+  voice-measure --check GENRE FILE  compare a draft to that genre's metrics; exit 1 on drift
+  voice-measure --stale             exit 3 if samples/edits changed since metrics.json, else 0
+  voice-measure --status            counts: genres, samples, edits, learned date
+  voice-measure --demo              self-check
+"""
+import json, os, re, statistics, sys, time
+
+VOICE = os.environ.get("VOICE_DIR", os.path.expanduser("~/.claude/voice"))
+METRICS = os.path.join(VOICE, "metrics.json")
+EXTS = (".md", ".txt", ".eml")
+CONTRACTION = re.compile(r"\b\w+(?:'|’)(?:m|re|ve|ll|d)\b|\b\w+n(?:'|’)t\b|\b(?:it|that|there|what|he|she|here)(?:'|’)s\b", re.I)  # 's only where it can't be a possessive
+FIRST = re.compile(r"\b(I|I'm|I've|I'd|I'll|my|me)\b")
+
+
+def clean(text):
+    """Drop frontmatter, email headers, quoted lines and sign-off blocks."""
+    text = re.sub(r"\A---\n.*?\n---\n", "", text, flags=re.S)
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+    keep = []
+    for line in text.splitlines():
+        if re.match(r"^(From|To|Cc|Subject|Date|Sent):", line) or line.lstrip().startswith(">"):
+            continue
+        keep.append(line)
+    keep = [l for l in keep if not re.match(r"^\s*(Dear|Hi|Hello|Hey)\b[^.!?]{0,60},\s*$", l)]  # greeting
+    tail = 0
+    while keep and (not keep[-1].strip() or (tail < 4 and not re.search(r"[.!?]$", keep[-1].strip()))):
+        tail += bool(keep[-1].strip())
+        keep.pop()  # sign-off block: up to 4 trailing lines with no sentence end (name, "Best,", a URL)
+    return "\n".join(keep).strip()
+
+
+def sentences(text):
+    flat = re.sub(r"\s+", " ", text)
+    return [s for s in re.split(r"(?<=[.!?])\s+", flat) if re.search(r"[A-Za-z]", s)]
+
+
+def measure(texts):
+    texts = [clean(t) for t in texts]
+    sents = [s for t in texts for s in sentences(t)]
+    words = [w for t in texts for w in re.findall(r"[A-Za-z0-9’']+", t)]
+    lens = [len(s.split()) for s in sents] or [0]
+    paras = [p for t in texts for p in re.split(r"\n\s*\n", t) if p.strip()]
+    n, docs = max(len(words), 1), max(len(texts), 1)
+    per_doc = lambda pat: round(sum(len(re.findall(pat, t)) for t in texts) / docs, 2)
+    return {
+        "docs": len(texts), "words": len(words), "sentences": len(sents),
+        "avg_sentence_words": round(statistics.mean(lens), 1),
+        "median_sentence_words": statistics.median(lens),
+        "pct_under_12_words": round(100 * sum(l < 12 for l in lens) / len(lens), 1),
+        "longest_sentence_words": max(lens),
+        "avg_paragraph_sentences": round(len(sents) / max(len(paras), 1), 1),
+        "words_per_doc": round(len(words) / docs),
+        "contractions_per_100": round(100 * sum(len(CONTRACTION.findall(t)) for t in texts) / n, 2),
+        "first_person_per_100": round(100 * sum(len(FIRST.findall(t)) for t in texts) / n, 2),
+        "em_dashes_per_doc": per_doc(r"—"), "semicolons_per_doc": per_doc(r";"),
+        "colons_per_doc": per_doc(r":(?!//)"), "parens_per_doc": per_doc(r"\("),
+        "exclamations_per_doc": per_doc(r"!"), "questions_per_doc": per_doc(r"\?"),
+        "bullets_per_doc": per_doc(r"(?m)^\s*[-*•]\s"),
+    }
+
+
+def files_in(d):
+    return sorted(os.path.join(d, f) for f in os.listdir(d) if f.endswith(EXTS) and not f.startswith(".")) if os.path.isdir(d) else []
+
+
+def genres():
+    s = os.path.join(VOICE, "samples")
+    return {g: files_in(os.path.join(s, g)) for g in sorted(os.listdir(s))} if os.path.isdir(s) else {}
+
+
+def check(genre, path):
+    """Drift = draft breaks a habit the samples show (counts) or is far off on sentence length."""
+    m = json.load(open(METRICS))[genre]
+    d = measure([open(path).read()])
+    out = []
+    lo, hi = m["avg_sentence_words"] * 0.7, m["avg_sentence_words"] * 1.3
+    if not lo <= d["avg_sentence_words"] <= hi:
+        out.append(f"avg sentence {d['avg_sentence_words']} words; yours {m['avg_sentence_words']} (aim {lo:.0f}-{hi:.0f})")
+    for k, label in [("contractions_per_100", "contractions"), ("em_dashes_per_doc", "em-dashes"),
+                     ("semicolons_per_doc", "semicolons"), ("exclamations_per_doc", "exclamations"),
+                     ("questions_per_doc", "questions"), ("parens_per_doc", "parentheses"), ("bullets_per_doc", "bullets")]:
+        if m[k] == 0 and d[k] > 0:
+            out.append(f"{label}: {d[k]} in draft; you never use them")
+        elif m[k] > 0 and d[k] > 3 * m[k] + 1:
+            out.append(f"{label}: {d[k]} in draft; you average {m[k]}")
+    return out
+
+
+def main(a):
+    if not a or a[0] in ("-h", "--help"):
+        print(__doc__); return 0
+    if a[0] == "--demo":
+        m = measure(["I built it. It's fast; we shipped it — finally!\n\nThen I left."])
+        assert m["sentences"] == 3 and m["contractions_per_100"] > 0 and m["em_dashes_per_doc"] == 1, m
+        assert clean("<!-- note; x -->\nFrom: x\n> quoted\nDear Team,\nI did it.\n\nThank you and all the best,\nSam Lee\nhttps://x.y/z") == "I did it.", repr(clean("<!-- note; x -->\nFrom: x\n> quoted\nDear Team,\nI did it.\n\nBest,\nSam"))
+        assert measure(["The firm's team didn't."])["contractions_per_100"] == 25.0
+        print("demo ok"); return 0
+    if a[0] == "--save":
+        out = {g: {**measure([open(f).read() for f in fs]), "files": [os.path.basename(f) for f in fs]}
+               for g, fs in genres().items() if fs}
+        out["_learned_at"] = time.strftime("%Y-%m-%d")
+        json.dump(out, open(METRICS, "w"), indent=1)
+        print(json.dumps({g: {k: v[k] for k in ("docs", "avg_sentence_words", "contractions_per_100")}
+                          for g, v in out.items() if g != "_learned_at"}))
+        return 0
+    if a[0] == "--check":
+        drift = check(a[1], a[2])
+        print("\n".join(drift) or "matches your voice"); return 1 if drift else 0
+    if a[0] in ("--stale", "--status"):
+        files = [f for fs in genres().values() for f in fs] + files_in(os.path.join(VOICE, "edits"))
+        saved = os.path.getmtime(METRICS) if os.path.exists(METRICS) else 0
+        newer = [f for f in files if os.path.getmtime(f) > saved]
+        if a[0] == "--stale":
+            return 3 if newer else 0
+        learned = json.load(open(METRICS)).get("_learned_at", "?") if saved else "never"
+        print(json.dumps({"genres": {g: len(fs) for g, fs in genres().items()},
+                          "edits": len(files_in(os.path.join(VOICE, "edits"))),
+                          "learned_at": learned, "changed_since": len(newer)}))
+        return 0
+    print(json.dumps(measure([open(f).read() for f in a]), indent=1)); return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -37,6 +37,17 @@ if ! grep -q "Brain-dump inbox" "$C/CLAUDE.md" 2>/dev/null; then
   echo "Appended rule to $C/CLAUDE.md"
 fi
 
-# 5. Baseline for the effectiveness report.
+# 5. Voice: learn the user's writing style from samples and from their edits of drafts.
+V="${VOICE_DIR:-$C/voice}"
+mkdir -p "$V/samples" "$V/edits" "$C/skills"
+[ -f "$V/style.md" ] || cp "$HERE/claude/voice-style-template.md" "$V/style.md"
+ln -sfn "$HERE/skills/voice" "$C/skills/voice"
+ln -sf "$HERE/bin/voice-measure" "$C/bin/voice-measure"
+if ! grep -q "## Voice (write as the user)" "$C/CLAUDE.md" 2>/dev/null; then
+  printf '\n%s\n' "$(cat "$HERE/claude/voice-snippet.md")" >> "$C/CLAUDE.md"
+fi
+echo "Voice: put your own writing in $V/samples/<genre>/ (email, message, cover-letter, ...)."
+
+# 6. Baseline for the effectiveness report.
 "$HERE/bin/inbox-report" --baseline >/dev/null && echo "Baseline saved. Check progress any time: ~/.claude/bin/inbox-report"
 echo "Done. Start a new session (or run /reload-plugins) to load the mod."
