@@ -7,8 +7,11 @@ Repos: $INBOX_REPOS (comma list, e.g. "api,web"); unset = every repo under ~/Cod
   inbox-report            print the report
   inbox-report --push     also push a short summary to ntfy (~/.claude/ntfy-notify.conf)
   inbox-report --baseline save today's transcript stats to compare against later
+  inbox-report --due      list open items dated today or earlier (with --push: ntfy them; daily cron)
+  inbox-report --surface  SessionStart hook: up to 3 open items for this repo or due, as context
+Item text may start with a type (do: test: wait: remind: idea:) and carry @YYYY-MM-DD / @repo.
 """
-import json, os, statistics, subprocess, sys, time
+import json, os, re, statistics, subprocess, sys, time
 from collections import Counter
 
 H = os.path.expanduser
@@ -27,8 +30,11 @@ def items():
         if len(parts) < 5:
             continue
         out.append({"state": STATE.get(line[2:5], "?"), "id": parts[0], "when": parts[1],
-                    "where": parts[2], "source": "/task" if parts[3] == "/task" else "mid-turn",
-                    "text": parts[4][:70]})
+                    "where": parts[2], "source": parts[3] if parts[3] in ("/task", "remember") else "mid-turn",
+                    "text": parts[4][:70], "full": parts[4],
+                    "type": (re.match(r"(do|test|wait|remind|idea):", parts[4], re.I) or [None, "untyped"])[1].lower(),
+                    "due": (re.search(r"@(\d{4}-\d{2}-\d{2})", parts[4]) or [None, ""])[1],
+                    "tags": re.findall(r"@([A-Za-z][\w.-]*)", parts[4])})
     return out
 
 
@@ -53,7 +59,53 @@ def stats(sizes):
             "max_mb": round(max(sizes), 1) if sizes else 0}
 
 
+def push(title, msg):
+    conf = H("~/.claude/ntfy-notify.conf")
+    if os.path.exists(conf):
+        url = open(conf).readline().strip()
+        subprocess.run(["curl", "-s", "-o", "/dev/null", "-H", f"Title: {title}", "--data-binary", msg, url], check=False)
+
+
+def open_items():
+    return [i for i in items() if i["state"] == "pending"]
+
+
+def surface(cwd):
+    """Up to 3 open items: due first, then ones tied to this repo (folder or @repo)."""
+    today = time.strftime("%Y-%m-%d")
+    parts = cwd.split("/Code/", 1)[1].split("/") if "/Code/" in cwd else [os.path.basename(cwd)]
+    repo = parts[0]
+    def mine(i):
+        return i["where"] in (repo, parts[-1]) or repo in i["tags"]
+    due = [i for i in open_items() if i["due"] and i["due"] <= today]
+    here = [i for i in open_items() if mine(i) and i not in due]
+    # ponytail: no cooldown; every new session re-shows the same 3. Add a seen-log if it nags.
+    pick = (due + sorted(here, key=lambda i: (i["type"] != "test", i["when"])))[:3]
+    if not pick:
+        return ""
+    n = len(open_items())
+    body = "; ".join(f"{i['id']} {'[due ' + i['due'] + '] ' if i in due else ''}{i['full'][:120]}" for i in pick)
+    return (f"[inbox: {n} open in {QUEUE}. Relevant now: {body}. Mention these in one line at your first reply "
+            f"only if they bear on the work or are due; tick [x] when done. Before calling a task done, check open test: items for it.]")
+
+
 def main():
+    if "--surface" in sys.argv:
+        try:
+            cwd = json.load(sys.stdin).get("cwd", os.getcwd())
+        except Exception:
+            cwd = os.getcwd()
+        ctx = surface(cwd)
+        if ctx:
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": ctx}}))
+        return
+    if "--due" in sys.argv:
+        today = time.strftime("%Y-%m-%d")
+        due = [i for i in open_items() if i["due"] and i["due"] <= today]
+        print("\n".join(f"{i['id']} {i['due']} {i['full'][:120]}" for i in due) or "Nothing due.")
+        if due and "--push" in sys.argv:
+            push(f"Inbox: {len(due)} due", "\n".join(f"- {i['full'][:100]}" for i in due[:6]))
+        return
     t = {r: stats(s) for r, s in transcripts().items()}
     if "--baseline" in sys.argv:
         json.dump({"date": time.strftime("%Y-%m-%d"), "transcripts": t}, open(BASE, "w"), indent=1)
@@ -63,6 +115,7 @@ def main():
     st, src, where = Counter(i["state"] for i in its), Counter(i["source"] for i in its), Counter(i["where"] for i in its)
     stale = [i for i in its if i["state"] == "pending" and i["when"] < time.strftime("%Y-%m-%d", time.localtime(time.time() - 2 * 86400))]
     lines = [f"Inbox items: {len(its)} ({dict(st)}); sources {dict(src)}",
+             f"Open by type: {dict(Counter(i['type'] for i in its if i['state'] == 'pending'))}",
              f"By folder: {dict(where.most_common(6))}",
              f"Pending >2 days: {len(stale)}" + "".join(f"\n  {i['id']} {i['when']} {i['where']}: {i['text']}" for i in stale[:8])]
     a = list(open(ARR)) if os.path.exists(ARR) else []
@@ -74,11 +127,8 @@ def main():
         lines.append(f"{r} chats last 7d: {t[r]}{b}")
     report = "\n".join(lines)
     print(report)
-    conf = H("~/.claude/ntfy-notify.conf")
-    if "--push" in sys.argv and os.path.exists(conf):
-        url = open(conf).readline().strip()
-        msg = f"{len(its)} items, {st['done']} done, {st['dispatched']} dispatched, {len(stale)} stale. Run: inbox-report"
-        subprocess.run(["curl", "-s", "-H", "Title: Inbox check-in", "-d", msg, url], capture_output=True)
+    if "--push" in sys.argv:
+        push("Inbox check-in", f"{len(its)} items, {st['done']} done, {st['dispatched']} dispatched, {len(stale)} stale. Run: inbox-report")
 
 
 if __name__ == "__main__":

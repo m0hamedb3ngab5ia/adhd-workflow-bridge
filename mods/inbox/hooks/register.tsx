@@ -15,17 +15,22 @@ async function readQueue($: any): Promise<string> {
 
 const pendingCount = (q: string) => q.split('\n').filter(l => l.startsWith('- [ ] ')).length
 
+async function appendItem($: any, source: string, text: string): Promise<string> {
+  const id = Math.random().toString(16).slice(2, 10)
+  const d = new Date(); const stamp = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16).replace('T', ' ')
+  const where = (await $.session.cwd()).split('/').filter(Boolean).pop() ?? '?'
+  const q = await readQueue($)
+  const line = `- [ ] ${id} | ${stamp} | ${where} | ${source} | ${text.replace(/\s+/g, ' ').slice(0, 300)}`
+  await $.fs.write(QUEUE, (q && !q.endsWith('\n') ? q + '\n' : q) + line + '\n')
+  return id
+}
+
 async function dispatch($: any, raw: string): Promise<string> {
     const text = raw.trim()
     if (!text) return 'Usage: /task <what to do>'
 
     // Write first so a failed start never loses the item.
-    const id = Math.random().toString(16).slice(2, 10)
-    const d = new Date(); const stamp = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16).replace('T', ' ')
-    const where = (await $.session.cwd()).split('/').filter(Boolean).pop() ?? '?'
-    const line = `- [ ] ${id} | ${stamp} | ${where} | /task | ${text.replace(/\s+/g, ' ').slice(0, 300)}`
-    const q = await readQueue($)
-    await $.fs.write(QUEUE, (q && !q.endsWith('\n') ? q + '\n' : q) + line + '\n')
+    const id = await appendItem($, '/task', text)
 
     const title = text.length > 55 ? text.slice(0, 55) + '…' : text
     try {
@@ -47,6 +52,9 @@ async function dispatch($: any, raw: string): Promise<string> {
       return `Queued as ${id}, but could not start a session: ${String(err?.message ?? err).slice(0, 200)}`
     }
   }
+
+// Second brain: things to remember later (not separate work to start now) go to the queue with a type.
+const REMEMBER = /\b(remember to|remind me|don'?t (let me )?forget|(need|have) to test|test (this|that|it) (later|tomorrow)|waiting (on|for)|blocked on|follow up|circle back|at some point|later i (want|need)|idea:|to-?do)\b/i
 
 // Voice: the user never has to remember the `voice` skill. A note fires when a message asks for
 // text the user will send as themselves, or carries their edit of a draft. False positives cost one line.
@@ -89,6 +97,12 @@ export const register: Register = on => {
       inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
       isDeferred: false,
     })
+    await $.tool.register({
+      name: 'remember',
+      description: 'Save one thing the user wants remembered (not started now) to the inbox queue: a test to run, an approval or reply they wait on, a dated reminder, a follow-up, an idea, life admin. Text starts with a type: "do:", "test:", "wait:", "remind:" or "idea:"; add "@YYYY-MM-DD" when it has a date and "@<repo>" when it belongs to one. One call per item.',
+      inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
+      isDeferred: false,
+    })
     return next(e)
   })
 
@@ -96,6 +110,12 @@ export const register: Register = on => {
 
   // Same path as /task, callable by Claude (for testing and for dispatching from a chat).
   on('tool.run', { tool: 'mcp__inbox__task' } as any, async ($, e: any) => ({ result: await dispatch($, String(e.input?.text ?? e.text ?? '')) }))
+
+  on('tool.run', { tool: 'mcp__inbox__remember' } as any, async ($, e: any) => {
+    const text = String(e.input?.text ?? e.text ?? '').trim()
+    if (!/^(do|test|wait|remind|idea):/i.test(text)) return { result: 'Start the text with do:, test:, wait:, remind: or idea:' }
+    return { result: `Saved as ${await appendItem($, 'remember', text)} in ${QUEUE}` }
+  })
 
   // Auto-triage: the user never has to remember /task. A message that lands in a running turn
   // gets a note so Claude decides on arrival (not at Stop) whether to spin it off.
@@ -116,6 +136,8 @@ export const register: Register = on => {
         '[inbox: this arrived mid-turn. Decide now, in one line to the user: if it corrects or adds to the current task, fold it in; ' +
           'if it is separate work (a new bug, screenshot, idea), call mcp__inbox__task with a self-contained brief (include any image paths) and keep going on the current task.]',
       )
+    if (REMEMBER.test(e.text))
+      notes.push('[inbox: this holds something to remember (a test, approval, reminder, follow-up, idea). Save each with mcp__inbox__remember (type prefix, @date if dated), say so in one line, then carry on.]')
     notes.push(...(await voiceNotes($, e.text)))
     return notes.length ? next({ ...e, text: `${e.text}\n\n${notes.join('\n')}` }) : next(e)
   })

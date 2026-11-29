@@ -10,9 +10,9 @@ mkdir -p "$C/bin" "${INBOX_DIR:-$HOME/Code/_work/inbox}"
 SETTINGS="$C/settings.json"
 [ -f "$SETTINGS" ] || echo '{}' > "$SETTINGS"
 cp "$SETTINGS" "$SETTINGS.bak-adhd-bridge"
-python3 - "$SETTINGS" "$HERE/hooks/inbox-capture.py" <<'EOF'
+python3 - "$SETTINGS" "$HERE/hooks/inbox-capture.py" "$HERE/bin/inbox-report" <<'EOF'
 import json, sys
-path, hook = sys.argv[1], sys.argv[2]
+path, hook, report = sys.argv[1], sys.argv[2], sys.argv[3]
 d = json.load(open(path))
 cmd = f'python3 "{hook}"'
 stop = d.setdefault("hooks", {}).setdefault("Stop", [])
@@ -20,12 +20,21 @@ for m in stop:  # drop older copies of this hook from any location
     m["hooks"] = [h for h in m.get("hooks", []) if "inbox-capture.py" not in h.get("command", "")]
 stop[:] = [m for m in stop if m.get("hooks")]
 stop.append({"hooks": [{"type": "command", "command": cmd}]})
+# SessionStart: show up to 3 open items that are due or belong to this repo.
+ss = d["hooks"].setdefault("SessionStart", [])
+for m in ss:
+    m["hooks"] = [h for h in m.get("hooks", []) if "inbox-report" not in h.get("command", "")]
+ss[:] = [m for m in ss if m.get("hooks")]
+ss.append({"hooks": [{"type": "command", "command": f'python3 "{report}" --surface'}]})
 json.dump(d, open(path, "w"), indent=2)
 print("Stop hook ->", hook)
 EOF
 
-# 2. Telemetry report on PATH-ish location.
+# 2. Telemetry report on PATH-ish location, plus a daily 9:00 ntfy of dated items that are due.
 ln -sf "$HERE/bin/inbox-report" "$C/bin/inbox-report"
+CRON="0 9 * * * /usr/bin/python3 \"$HERE/bin/inbox-report\" --due --push >/dev/null 2>&1 # adhd-workflow-bridge"
+{ crontab -l 2>/dev/null | grep -v "# adhd-workflow-bridge" || true; echo "$CRON"; } | crontab -
+echo "Daily due-reminder cron installed (crontab -l)."
 
 # 3. Mod: auto-tags mid-turn messages, mcp__inbox__task tool, optional /task, pending band.
 claude plugin marketplace add "$HERE/mods" >/dev/null 2>&1 || true
@@ -49,5 +58,5 @@ fi
 echo "Voice: put your own writing in $V/samples/<genre>/ (email, message, cover-letter, ...)."
 
 # 6. Baseline for the effectiveness report.
-"$HERE/bin/inbox-report" --baseline >/dev/null && echo "Baseline saved. Check progress any time: ~/.claude/bin/inbox-report"
+[ -f "${INBOX_DIR:-$HOME/Code/_work/inbox}/baseline.json" ] || "$HERE/bin/inbox-report" --baseline >/dev/null && echo "Baseline kept or saved. Check progress any time: ~/.claude/bin/inbox-report"
 echo "Done. Start a new session (or run /reload-plugins) to load the mod."

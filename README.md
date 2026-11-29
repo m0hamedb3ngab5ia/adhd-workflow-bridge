@@ -33,6 +33,15 @@ git clone https://github.com/m0hamedb3ngab5ia/adhd-workflow-bridge ~/Code/adhd-w
 
 The installer is idempotent. It backs up `~/.claude/settings.json`, adds the Stop hook pointing at the clone, links `inbox-report` into `~/.claude/bin`, installs the mod from the clone (user scope), appends the rule to `~/.claude/CLAUDE.md` once, and saves a baseline. Update with `git pull`, then `/reload-plugins` or a new session.
 
+## Second brain: things to remember, not just tasks
+
+Brain dumps hold more than code tasks: "remember to test X", approvals you're waiting on, reminders with dates, follow-ups, ideas, life admin. They go into the same queue with a type word: `do:`, `test:`, `wait:`, `remind:` or `idea:`, plus `@YYYY-MM-DD` if dated and `@<repo>` if it belongs to one. Claude sorts a messy dump itself; you never label anything.
+
+- **Capture:** the mod spots "remember to…", "remind me", "don't forget", "waiting on…", "follow up" and similar, and has Claude save each item with the `mcp__inbox__remember` tool.
+- **Resurface:** a SessionStart hook (`inbox-report --surface`) gives each new session up to 3 open items: due ones first, then ones for that repo, with `test:` items first. Before calling a task done, Claude checks open `test:` items for it.
+- **Due reminders:** a daily cron job at 9:00 (`inbox-report --due --push`) sends dated items that are due to your phone by ntfy, even when no session is running. It stays quiet when nothing is due.
+- `[~]` (sent to a session) is not done, and nothing is dropped silently.
+
 ## Voice: Claude writes like you
 
 Two learning loops, both automatic:
