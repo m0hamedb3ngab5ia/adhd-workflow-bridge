@@ -33,7 +33,10 @@ async function dispatch($: any, raw: string): Promise<string> {
     // Write first so a failed start never loses the item.
     const id = await appendItem($, '/task', text)
 
-    const title = text.length > 55 ? text.slice(0, 55) + '…' : text
+    // "↳ " marks a worker on the phone's session list; the type tag is dropped so the ~25 visible chars
+    // carry the task. Same rule as ~/.claude/hooks/session-title-prefix.py (which may not see mod calls).
+    const task = text.replace(/^\s*(do|test|wait|remind|idea)\s*:\s*/i, '')
+    const title = '↳ ' + (task.length > 55 ? task.slice(0, 55) + '…' : task)
     try {
       const r: any = await $.tool.call({
         tool: 'mcp__ccd_session__start_session',
