@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+"""Run: python3 hooks/test_inbox_capture.py  (prints ok)."""
+import importlib.util, os
+
+spec = importlib.util.spec_from_file_location("ic", os.path.join(os.path.dirname(__file__), "inbox-capture.py"))
+ic = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ic)
+
+R = """Did the thing.
+
+Next:
+- Me: commit it.
+- You: say yes or no to the commit,
+  and check the phone list.
+
+Read time: ~20 s"""
+assert ic.you_part(R) == "say yes or no to the commit, and check the phone list.", ic.you_part(R)
+assert ic.you_part("Next:\n- Me: done\n- You: nothing.\n") == ""
+assert ic.you_part("Next:\n- You: nothing. Your changes go in the next PR.\n") == ""
+assert ic.you_part("**Next:**\n- **You:** merge PR 12\n") == "merge PR 12"
+assert ic.you_part("no next block here\nYou: ignore") is None
+assert ic.you_part("Next:\n- You: old\nmore\nNext:\n- You: new\n") == "new"  # last block wins
+
+cwd = "/Users/x/Code/keel/.claude/worktrees/foo"
+q = "- [ ] aaaa | t | inbox | /task | keep me\n"
+q1 = ic.update_next(q, "sess1234abcd", "merge PR 12", cwd, "T1")
+assert "keep me" in q1 and "| next sess1234 | do: merge PR 12 @keel" in q1, q1
+q2 = ic.update_next(q1, "sess1234abcd", "test it on the phone", cwd, "T2")
+assert q2.count("next sess1234") == 1 and "test: test it on the phone" in q2, q2
+q3 = ic.update_next(q2, "sess1234abcd", "", cwd, "T3")
+assert "- [ ] n" not in q3 and "- [x] nsess123" in q3, q3
+assert ic.update_next(q, "other", "", cwd, "T") == q  # nothing open, nothing said
+assert "@" not in ic.update_next("", "s", "x", "/a/scratch-workspaces/b/scratch-1", "T")
+print("ok")

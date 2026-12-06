@@ -7,8 +7,12 @@ new ones from the current turn are appended to ~/Code/_work/inbox/queue.md and
 the stop is blocked once so Claude confirms each was done, handed off or queued.
 The hook writes the queue itself; capture does not depend on the model.
 Check: `inbox-capture.py --demo` prints what it would capture for a transcript.
+
+It also keeps one open queue item per session for the user's own next step: the `You:` part
+under `Next:` in the final reply (global CLAUDE.md format). Then a chat can be archived without
+burying a task. A later reply replaces that item; "You: nothing" ticks it. Test: test_inbox_capture.py.
 """
-import json, os, sys, time
+import json, os, re, sys, time
 
 DIR = os.environ.get("INBOX_DIR", os.path.expanduser("~/Code/_work/inbox"))
 QUEUE = os.environ.get("INBOX_QUEUE", os.path.join(DIR, "queue.md"))
@@ -51,13 +55,102 @@ def mid_turn_messages(path):
     return out
 
 
+NEXT_RE = re.compile(r"^\W*next\W*:", re.I)
+YOU_RE = re.compile(r"^\W*you\W*:\s*", re.I)
+END_RE = re.compile(r"^\W*(me|read time)\W*:", re.I)
+
+
+def you_part(reply):
+    """The user's step from the last `Next:` block: str, "" for "nothing", None if no You: line."""
+    lines = (reply or "").splitlines()
+    starts = [i for i, l in enumerate(lines) if NEXT_RE.match(l)]
+    if not starts:
+        return None
+    out, on = [], False
+    for l in lines[starts[-1]:]:
+        if YOU_RE.match(l):
+            on = True
+            out.append(YOU_RE.sub("", l))
+        elif on and (END_RE.match(l) or not l.strip()):
+            on = False
+        elif on:
+            out.append(l)
+    if not out:
+        return None
+    t = " ".join(" ".join(out).replace("**", "").split())
+    return "" if re.match(r"nothing(\W|$)", t, re.I) else t
+
+
+def kind(t):
+    return "test" if re.search(r"\b(test|check|verify|try|confirm|look at)\b", t, re.I) else "do"
+
+
+def last_reply(inp):
+    if inp.get("last_assistant_message"):
+        return inp["last_assistant_message"]
+    text = ""
+    with open(inp["transcript_path"]) as f:
+        for line in f:
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if d.get("type") == "assistant":
+                c = d.get("message", {}).get("content")
+                t = "\n".join(b.get("text", "") for b in c if isinstance(b, dict) and b.get("type") == "text") if isinstance(c, list) else ""
+                if t.strip():
+                    text = t
+            elif is_real_prompt(d):
+                text = ""
+    return text
+
+
+def repo_tag(cwd):
+    root = (cwd or "").split("/.claude/worktrees/")[0].rstrip("/")
+    return "" if "/scratch-workspaces/" in root or not root else f" @{os.path.basename(root)}"
+
+
+def update_next(queue_text, sid, you, cwd, stamp):
+    """Queue text with this session's open `next` item replaced (or ticked when you == "")."""
+    tag = f"| next {sid[:8]} |"
+    keep = [l for l in queue_text.splitlines() if not (l.startswith("- [ ] ") and tag in l)]
+    old = len(keep) != len(queue_text.splitlines())
+    if you:
+        where = os.path.basename((cwd or "").split("/.claude/worktrees/")[0].rstrip("/")) or "?"
+        keep.append(f"- [ ] n{sid[:7]} | {stamp} | {where} {tag} {kind(you)}: {you[:300]}{repo_tag(cwd)}")
+    elif old:
+        keep += [l.replace("- [ ] ", "- [x] ", 1) + " → session said You: nothing"
+                 for l in queue_text.splitlines() if l.startswith("- [ ] ") and tag in l]
+    return "\n".join(keep) + "\n"
+
+
+def capture_next(inp):
+    try:
+        you = you_part(last_reply(inp))
+    except OSError:
+        return
+    if you is None:
+        return
+    try:
+        q = open(QUEUE).read()
+    except OSError:
+        q = ""
+    new = update_next(q, inp.get("session_id", "?"), you, inp.get("cwd", ""), time.strftime("%Y-%m-%d %H:%M"))
+    if new.strip() != q.strip():
+        os.makedirs(os.path.dirname(QUEUE), exist_ok=True)
+        open(QUEUE, "w").write(new)
+
+
 def main():
     if "--demo" in sys.argv:
         for u, t in mid_turn_messages(sys.argv[-1]):
             print(u[:8], t[:MAX_CHARS])
         return
     inp = json.load(sys.stdin)
-    if inp.get("stop_hook_active") or not inp.get("transcript_path"):
+    if not inp.get("transcript_path"):
+        return
+    capture_next(inp)  # also after a blocked stop: the reply that follows is the final one
+    if inp.get("stop_hook_active"):
         return
     try:
         msgs = mid_turn_messages(inp["transcript_path"])
