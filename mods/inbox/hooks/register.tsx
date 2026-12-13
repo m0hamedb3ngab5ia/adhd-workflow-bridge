@@ -6,7 +6,17 @@ let DIR = ''
 let QUEUE = ''
 let HOME = ''
 
+// Shell output "HOME\nDIR" → both absolute, or throw. A relative or empty path would put every write
+// under the session's cwd: the stray `undefined/Code/_work/inbox/` copies came from `${undefined}/Code/...`.
+export function inboxDirs(out: unknown): { home: string; dir: string } {
+  const [home = '', dir = ''] = String(out ?? '').split('\n')
+  if (!home.startsWith('/') || !dir.startsWith('/'))
+    throw new Error(`inbox: home not resolved (HOME=${JSON.stringify(home)}, dir=${JSON.stringify(dir)}); queue writes are off`)
+  return { home, dir }
+}
+
 async function readQueue($: any): Promise<string> {
+  if (!QUEUE) return ''
   try {
     return (await $.fs.exists(QUEUE)) ? await $.fs.read(QUEUE) : ''
   } catch {
@@ -20,6 +30,7 @@ async function appendItem($: any, source: string, text: string): Promise<string>
   const id = Math.random().toString(16).slice(2, 10)
   const d = new Date(); const stamp = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16).replace('T', ' ')
   const where = (await $.session.cwd()).split('/').filter(Boolean).pop() ?? '?'
+  if (!QUEUE) throw new Error('inbox: queue path not resolved; nothing written')
   const q = await readQueue($)
   const line = `- [ ] ${id} | ${stamp} | ${where} | ${source} | ${text.replace(/\s+/g, ' ').slice(0, 300)}`
   await $.fs.write(QUEUE, (q && !q.endsWith('\n') ? q + '\n' : q) + line + '\n')
@@ -31,7 +42,12 @@ async function dispatch($: any, raw: string): Promise<string> {
     if (!text) return 'Usage: /task <what to do>'
 
     // Write first so a failed start never loses the item.
-    const id = await appendItem($, '/task', text)
+    let id: string
+    try {
+      id = await appendItem($, '/task', text)
+    } catch (err: any) {
+      return `Not queued: ${err?.message ?? err}`
+    }
 
     // "↳ " marks a worker on the phone's session list; the type tag is dropped so the ~25 visible chars
     // carry the task. Same rule as ~/.claude/hooks/session-title-prefix.py (which may not see mod calls).
@@ -87,8 +103,14 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     // hookEnv() carries only CLAUDE_* names, not HOME or INBOX_DIR: ask a shell.
     const sh = await $.process.run(['/bin/sh', '-c', 'printf "%s\\n%s" "$HOME" "${INBOX_DIR:-$HOME/Code/_work/inbox}"'])
-    ;[HOME, DIR] = sh.stdout.split('\n')
-    QUEUE = `${DIR}/queue.md`
+    try {
+      ;({ home: HOME, dir: DIR } = inboxDirs(sh?.stdout))
+      QUEUE = `${DIR}/queue.md`
+    } catch (err: any) {
+      // Fail loudly, never fall back to a relative path.
+      HOME = DIR = QUEUE = ''
+      $.ui.toast(String(err?.message ?? err))
+    }
     await $.command.register({
       name: 'task',
       description: 'Spin a task into its own new session without stopping this one',
@@ -118,7 +140,11 @@ export const register: Register = on => {
   on('tool.run', { tool: 'mcp__inbox__remember' } as any, async ($, e: any) => {
     const text = String(e.input?.text ?? e.text ?? '').trim()
     if (!/^(do|test|wait|remind|idea):/i.test(text)) return { result: 'Start the text with do:, test:, wait:, remind: or idea:' }
-    return { result: `Saved as ${await appendItem($, 'remember', text)} in ${QUEUE}` }
+    try {
+      return { result: `Saved as ${await appendItem($, 'remember', text)} in ${QUEUE}` }
+    } catch (err: any) {
+      return { result: `Not saved: ${err?.message ?? err}` }
+    }
   })
 
   // Auto-triage: the user never has to remember /task. A message that lands in a running turn
