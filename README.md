@@ -65,7 +65,7 @@ It shows items by state and source (mid-turn capture or dispatch), items pending
 
 - The capture is reliable: the hook writes the queue, not the model. Acting on an item is still the model's judgment.
 - Messages from other sessions are held until a turn ends, so they are never tagged as mid-turn. Only messages you type are.
-- `arrivals.log` records the first 60 characters of every prompt while tagging is being verified. Delete it, or remove the logging lines in `mods/inbox/hooks/register.tsx`, once you trust it.
+- Arrival logging (`arrivals.log`) was removed 2026-12-14 once mid-turn tagging was confirmed.
 
 ## License
 

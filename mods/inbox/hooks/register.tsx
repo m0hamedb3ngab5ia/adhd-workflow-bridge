@@ -154,11 +154,6 @@ export const register: Register = on => {
   on('turn.start', ($, e, next) => { running = true; return next(e) })
   on('turn.complete', ($, e, next) => { running = false; return next(e) })
   on('prompt.submit', async ($, e, next) => {
-    const log = `${DIR}/arrivals.log`
-    if (DIR) try {
-      const prev = (await $.fs.exists(log)) ? await $.fs.read(log) : ''
-      await $.fs.write(log, prev + `${new Date().toISOString()} running=${running} meta=${!!e.isMeta} cmd=${!!e.command} ${e.text.slice(0, 60).replace(/\s+/g, ' ')}\n`)
-    } catch {}
     if (e.command || e.isMeta || e.text.trimStart().startsWith('<')) return next(e)
     const notes: string[] = []
     if (running)

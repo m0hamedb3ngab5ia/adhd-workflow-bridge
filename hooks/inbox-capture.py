@@ -37,6 +37,14 @@ def is_real_prompt(d):
     return not text_of(c).lstrip().startswith("<")  # skip injected notices
 
 
+NOTE_RE = re.compile(r"\s*\[(?:inbox|voice): [^\]]*\]")
+
+
+def strip_notes(t):
+    """Drop the [inbox: ...] / [voice: ...] notes the mod appends, so queue lines hold only the user's words."""
+    return NOTE_RE.sub("", t).strip()
+
+
 def mid_turn_messages(path):
     """Mid-turn messages after the last real user prompt: [(uuid, text)]."""
     out = []
@@ -49,7 +57,7 @@ def mid_turn_messages(path):
             if is_real_prompt(d):
                 out = []
             elif d.get("type") == "queue-operation" and d.get("reason") == "absorbed_mid_turn":
-                t = " ".join(text_of(d.get("content")).split())
+                t = " ".join(strip_notes(text_of(d.get("content"))).split())
                 if t and not t.startswith(("<", "/")):
                     out.append((d.get("commandUuid") or t[:40], t))
     return out

@@ -32,3 +32,8 @@ assert "- [ ] n" not in q3 and "- [x] nsess123" in q3, q3
 assert ic.update_next(q, "other", "", cwd, "T") == q  # nothing open, nothing said
 assert "@" not in ic.update_next("", "s", "x", "/a/scratch-workspaces/b/scratch-1", "T")
 print("ok")
+
+# mod notes appended to a mid-turn message are stripped before it reaches the queue
+assert ic.strip_notes("fix the bug\n\n[inbox: this arrived mid-turn. Decide now (one line).]\n[voice: if this asks for text, follow the voice skill.]") == "fix the bug"
+assert ic.strip_notes("keep [brackets] here") == "keep [brackets] here"
+print("ok strip_notes")
