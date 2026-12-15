@@ -8,7 +8,8 @@ Repos: $INBOX_REPOS (comma list, e.g. "api,web"); unset = every repo under ~/Cod
   inbox-report --push     also push a short summary to ntfy (~/.claude/ntfy-notify.conf)
   inbox-report --baseline save today's transcript stats to compare against later
   inbox-report --due      list open items dated today or earlier (with --push: ntfy them; daily cron)
-  inbox-report --surface  SessionStart hook: up to 3 open items for this repo or due, as context
+  inbox-report --surface  SessionStart hook: up to 3 open items for this repo or due, as context (also refreshes BOARD.md)
+  inbox-report --board    write BOARD.md: every open item grouped by project, numbered straight through
 Item text may start with a type (do: test: wait: remind: idea:) and carry @YYYY-MM-DD / @repo.
 """
 import json, os, re, statistics, subprocess, sys, time
@@ -89,8 +90,56 @@ def surface(cwd):
             f"only if they bear on the work or are due; tick [x] when done. Before calling a task done, check open test: items for it.]")
 
 
+# Old repo/worktree names -> the project the user knows. Unknown names show as-is; scratch/inbox -> No project.
+PROJECT = {"keel": "Brainrot OS", "mizo-ios": "Brainrot OS", "keel-chrome": "Brainrot OS", "keel-today-art": "Brainrot OS",
+           "widget-art": "Brainrot OS", "today-paintings": "Brainrot OS", "screentime-nag": "Brainrot OS",
+           "inhouse-analytics": "Brainrot OS", "spend-cap": "Brainrot OS", "ke": "Brainrot OS",
+           "mma-gym-fde": "Gym", "gym-ai-sales": "Gym", "gym-caller": "Gym", "ghl-live": "Gym",
+           "macros": "health-os", "claude-bridge": "Claude setup", "inbox": "Claude setup",
+           "adhd-workflow-bridge": "Claude setup", "shared-memory": "Claude setup", "local-ai-eval": "local-ai"}
+BOARD = os.path.join(DIR, "BOARD.md")
+
+
+def project(i):
+    for name in [*i["tags"], i["where"]]:
+        if re.match(r"\d{4}-", name) or name.startswith(("scratch", "smoke", "ref-", "wt")) or name in ("private", "data"):
+            continue
+        base = re.sub(r"-[0-9a-f]{6}$", "", name)          # worktree suffix, e.g. today-paintings-f25db2
+        return PROJECT.get(base, base)
+    return "No project"
+
+
+def board():
+    """BOARD.md: every open item grouped by project (No project last), numbered straight through. Generated."""
+    groups = {}
+    for i in (i for i in items() if i["state"] in ("pending", "dispatched")):
+        groups.setdefault(project(i), []).append(i)
+    order = sorted(groups, key=lambda g: (g == "No project", -len(groups[g]), g))
+    n, out = 0, [f"# Open items board", "",
+                 f"Generated {time.strftime('%Y-%m-%d %H:%M')} from queue.md by `inbox-report --board`; edit the queue, "
+                 "not this file. `~` = handed to a session. Due date in brackets.", ""]
+    for g in order:
+        out += [f"**{g}** ({len(groups[g])})", ""]
+        for i in sorted(groups[g], key=lambda i: (i["due"] or "9999", i["when"])):
+            n += 1
+            text = re.sub(r"\s*@[\w.-]+", "", re.sub(r"^(do|test|wait|remind|idea):\s*", "", i["full"], flags=re.I))
+            text = text if len(text) <= 140 else text[:137] + "..."
+            due = f" [{i['due']}]" if i["due"] else ""
+            out.append(f"{n}. {'~ ' if i['state'] == 'dispatched' else ''}{i['type']}: {text}{due} `{i['id']}`")
+        out.append("")
+    open(BOARD, "w").write("\n".join(out))
+    return BOARD
+
+
 def main():
+    if "--board" in sys.argv:
+        print(board())
+        return
     if "--surface" in sys.argv:
+        try:
+            board()
+        except Exception:
+            pass
         try:
             cwd = json.load(sys.stdin).get("cwd", os.getcwd())
         except Exception:
