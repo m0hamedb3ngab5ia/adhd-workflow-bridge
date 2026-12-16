@@ -118,14 +118,20 @@ def board():
     n, out = 0, [f"# Open items board", "",
                  f"Generated {time.strftime('%Y-%m-%d %H:%M')} from queue.md by `inbox-report --board`; edit the queue, "
                  "not this file. `~` = handed to a session. Due date in brackets.", ""]
-    for g in order:
-        out += [f"**{g}** ({len(groups[g])})", ""]
-        for i in sorted(groups[g], key=lambda i: (i["due"] or "9999", i["when"])):
+    today = time.strftime("%Y-%m-%d")
+    due = [i for g in order for i in groups[g] if i["due"] and i["due"] <= today]
+    sections = ([("Due now", due)] if due else []) + [(g, [i for i in groups[g] if i not in due]) for g in order]
+    for g, its in sections:
+        if not its:
+            continue
+        out += [f"**{g}** ({len(its)})", ""]
+        for i in sorted(its, key=lambda i: (i["due"] or "9999", i["when"])):
             n += 1
             text = re.sub(r"\s*@[\w.-]+", "", re.sub(r"^(do|test|wait|remind|idea):\s*", "", i["full"], flags=re.I))
             text = text if len(text) <= 140 else text[:137] + "..."
-            due = f" [{i['due']}]" if i["due"] else ""
-            out.append(f"{n}. {'~ ' if i['state'] == 'dispatched' else ''}{i['type']}: {text}{due} `{i['id']}`")
+            when = f" [{i['due']}]" if i["due"] else ""
+            proj = f" ({project(i)})" if g == "Due now" else ""
+            out.append(f"{n}. {'~ ' if i['state'] == 'dispatched' else ''}{i['type']}{proj}: {text}{when} `{i['id']}`")
         out.append("")
     open(BOARD, "w").write("\n".join(out))
     return BOARD
