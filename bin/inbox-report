@@ -94,7 +94,8 @@ def surface(cwd):
 PROJECT = {"keel": "Brainrot OS", "mizo-ios": "Brainrot OS", "keel-chrome": "Brainrot OS", "keel-today-art": "Brainrot OS",
            "widget-art": "Brainrot OS", "today-paintings": "Brainrot OS", "screentime-nag": "Brainrot OS",
            "inhouse-analytics": "Brainrot OS", "spend-cap": "Brainrot OS", "ke": "Brainrot OS",
-           "mma-gym-fde": "Gym", "gym-ai-sales": "Gym", "gym-caller": "Gym", "ghl-live": "Gym",
+           "mma-gym-fde": "Immortals support", "gym-ai-sales": "Immortals support", "gym-caller": "Immortals support",
+           "ghl-live": "Immortals support", "local-growth": "Immortals support",
            "macros": "health-os", "claude-bridge": "Claude setup", "inbox": "Claude setup",
            "adhd-workflow-bridge": "Claude setup", "shared-memory": "Claude setup", "local-ai-eval": "local-ai"}
 BOARD = os.path.join(DIR, "BOARD.md")
@@ -129,13 +130,18 @@ def titles(its):
         try:
             out = ask(TITLE_PROMPT + "\n".join(f"{i['id']}: {i['full'][:400]}" for i in new))
             got = json.loads(out[out.index("{"):out.rindex("}") + 1])
-            t.update({k: v for k, v in got.items() if isinstance(v, list) and len(v) == 2})
+            got = {k: v for k, v in got.items() if isinstance(v, list) and len(v) == 2}
+            cur = json.load(open(TITLES)) if os.path.exists(TITLES) else {}   # re-read: hand edits made during ask() win
+            t = {**got, **cur}
             json.dump(t, open(TITLES, "w"), indent=1, ensure_ascii=False)
         except Exception:
             pass
     raw = lambda i: [i["type"] if i["type"] in dict(KINDS) else "do",
                      re.sub(r"\s*@[\w.-]+", "", re.sub(r"^(do|test|wait|remind|idea):\s*", "", i["full"], flags=re.I))[:100]]
     return {i["id"]: t.get(i["id"]) or raw(i) for i in its}
+
+
+TOP = ["Immortals support"]  # projects pinned above Due now (someone is waiting on us); edit as priorities change
 
 
 def board():
@@ -148,14 +154,29 @@ def board():
                                    if i["due"] < today else f" · due {day(i['due'])}"))
                                 + (" · *in a session*" if i["state"] == "dispatched" else ""))
     today = time.strftime("%Y-%m-%d")
-    due = sorted([i for i in its if i["due"] and i["due"] <= today], key=lambda i: i["due"])
+    due = sorted([i for i in its if i["due"] and i["due"] <= today and project(i) not in TOP], key=lambda i: i["due"])
     groups = {}
     for i in its:
         if i not in due:
             groups.setdefault(project(i), []).append(i)
     order = sorted(groups, key=lambda g: (g == "No project", -len(groups[g]), g))
+    top, order = [g for g in TOP if g in groups], [g for g in order if g not in TOP]
     n, out = 0, ["# Open items", "", f"*Updated {time.strftime('%a %b %-d, %-I:%M %p')} · {len(its)} open · "
                  "answer by number*", ""]
+    def section(g, n):
+        out.extend([f"## {g}" + (" (top priority)" if g in TOP else ""), ""])
+        for kind, label in KINDS:
+            ks = sorted([i for i in groups[g] if tt[i["id"]][0] == kind], key=lambda i: (tt[i["id"]][2:] or [99], i["due"] or "9999", i["when"]))  # optional 3rd = rank
+            if not ks:
+                continue
+            out.extend([f"**{label}**", ""])
+            for i in ks:
+                n += 1
+                out.append(f"{n}. {line(i)}")
+            out.append("")
+        return n
+    for g in top:
+        n = section(g, n)
     if due:
         out += [f"## Due now", ""]
         for i in due:
@@ -163,16 +184,7 @@ def board():
             out.append(f"{n}. {line(i, f' ({project(i)})')}")
         out.append("")
     for g in order:
-        out += [f"## {g}", ""]
-        for kind, label in KINDS:
-            ks = sorted([i for i in groups[g] if tt[i["id"]][0] == kind], key=lambda i: (i["due"] or "9999", i["when"]))
-            if not ks:
-                continue
-            out += [f"**{label}**", ""]
-            for i in ks:
-                n += 1
-                out.append(f"{n}. {line(i)}")
-            out.append("")
+        n = section(g, n)
     open(BOARD, "w").write("\n".join(out))
     return BOARD
 
