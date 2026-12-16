@@ -98,41 +98,81 @@ PROJECT = {"keel": "Brainrot OS", "mizo-ios": "Brainrot OS", "keel-chrome": "Bra
            "macros": "health-os", "claude-bridge": "Claude setup", "inbox": "Claude setup",
            "adhd-workflow-bridge": "Claude setup", "shared-memory": "Claude setup", "local-ai-eval": "local-ai"}
 BOARD = os.path.join(DIR, "BOARD.md")
+TITLES = os.path.join(DIR, "titles.json")      # id -> [kind, plain title]; the human copy's wording
+KINDS = [("decide", "Decide"), ("do", "To do"), ("test", "Test"), ("wait", "Waiting on"), ("idea", "Ideas, parked")]
+TITLE_PROMPT = ("Rewrite each to-do as one plain line a busy person understands at a glance: verb first, at most 90 "
+                "characters, no ids, paths, code or jargon. Also pick its kind: decide (the user must choose), do, test "
+                "(check something works), wait (waiting on someone), idea. Reply with only a JSON object "
+                "{id: [kind, title]}. Items:\n")
 
 
 def project(i):
     for name in [*i["tags"], i["where"]]:
-        if re.match(r"\d{4}-", name) or name.startswith(("scratch", "smoke", "ref-", "wt")) or name in ("private", "data"):
+        if re.match(r"\d{4}-", name) or name.startswith(("scratch", "smoke", "ref-", "wt")) or name in ("private", "data", "Code"):
             continue
         base = re.sub(r"-[0-9a-f]{6}$", "", name)          # worktree suffix, e.g. today-paintings-f25db2
         return PROJECT.get(base, base)
     return "No project"
 
 
+def ask(prompt):
+    """The one model call (swappable: any CLI or local model that answers a prompt on stdout)."""
+    claude = os.environ.get("INBOX_ASK", H("~/.local/bin/claude"))
+    return subprocess.run([claude, "-p", "--model", "haiku", "--strict-mcp-config", "--setting-sources", "", prompt], capture_output=True, text=True, timeout=90).stdout
+
+
+def titles(its):
+    """Plain titles for the board; new items get one from ask(), cached in titles.json. Falls back to raw text."""
+    t = json.load(open(TITLES)) if os.path.exists(TITLES) else {}
+    new = [i for i in its if i["id"] not in t]
+    if new:
+        try:
+            out = ask(TITLE_PROMPT + "\n".join(f"{i['id']}: {i['full'][:400]}" for i in new))
+            got = json.loads(out[out.index("{"):out.rindex("}") + 1])
+            t.update({k: v for k, v in got.items() if isinstance(v, list) and len(v) == 2})
+            json.dump(t, open(TITLES, "w"), indent=1, ensure_ascii=False)
+        except Exception:
+            pass
+    raw = lambda i: [i["type"] if i["type"] in dict(KINDS) else "do",
+                     re.sub(r"\s*@[\w.-]+", "", re.sub(r"^(do|test|wait|remind|idea):\s*", "", i["full"], flags=re.I))[:100]]
+    return {i["id"]: t.get(i["id"]) or raw(i) for i in its}
+
+
 def board():
-    """BOARD.md: every open item grouped by project (No project last), numbered straight through. Generated."""
-    groups = {}
-    for i in (i for i in items() if i["state"] in ("pending", "dispatched")):
-        groups.setdefault(project(i), []).append(i)
-    order = sorted(groups, key=lambda g: (g == "No project", -len(groups[g]), g))
-    n, out = 0, [f"# Open items board", "",
-                 f"Generated {time.strftime('%Y-%m-%d %H:%M')} from queue.md by `inbox-report --board`; edit the queue, "
-                 "not this file. `~` = handed to a session. Due date in brackets.", ""]
+    """BOARD.md, the human copy: plain titles, Due now first, then each project split by kind. Generated."""
+    its = [i for i in items() if i["state"] in ("pending", "dispatched")]
+    tt = titles(its)
+    day = lambda d: time.strftime("%b %-d", time.strptime(d, "%Y-%m-%d"))
     today = time.strftime("%Y-%m-%d")
-    due = [i for g in order for i in groups[g] if i["due"] and i["due"] <= today]
-    sections = ([("Due now", due)] if due else []) + [(g, [i for i in groups[g] if i not in due]) for g in order]
-    for g, its in sections:
-        if not its:
-            continue
-        out += [f"**{g}** ({len(its)})", ""]
-        for i in sorted(its, key=lambda i: (i["due"] or "9999", i["when"])):
+    line = lambda i, extra="": (f"{tt[i['id']][1]}{extra}" + (("" if not i["due"] else " · **today**" if i["due"] == today else f" · overdue since {day(i['due'])}"
+                                   if i["due"] < today else f" · due {day(i['due'])}"))
+                                + (" · *in a session*" if i["state"] == "dispatched" else ""))
+    today = time.strftime("%Y-%m-%d")
+    due = sorted([i for i in its if i["due"] and i["due"] <= today], key=lambda i: i["due"])
+    groups = {}
+    for i in its:
+        if i not in due:
+            groups.setdefault(project(i), []).append(i)
+    order = sorted(groups, key=lambda g: (g == "No project", -len(groups[g]), g))
+    n, out = 0, ["# Open items", "", f"*Updated {time.strftime('%a %b %-d, %-I:%M %p')} · {len(its)} open · "
+                 "answer by number*", ""]
+    if due:
+        out += [f"## Due now", ""]
+        for i in due:
             n += 1
-            text = re.sub(r"\s*@[\w.-]+", "", re.sub(r"^(do|test|wait|remind|idea):\s*", "", i["full"], flags=re.I))
-            text = text if len(text) <= 140 else text[:137] + "..."
-            when = f" [{i['due']}]" if i["due"] else ""
-            proj = f" ({project(i)})" if g == "Due now" else ""
-            out.append(f"{n}. {'~ ' if i['state'] == 'dispatched' else ''}{i['type']}{proj}: {text}{when} `{i['id']}`")
+            out.append(f"{n}. {line(i, f' ({project(i)})')}")
         out.append("")
+    for g in order:
+        out += [f"## {g}", ""]
+        for kind, label in KINDS:
+            ks = sorted([i for i in groups[g] if tt[i["id"]][0] == kind], key=lambda i: (i["due"] or "9999", i["when"]))
+            if not ks:
+                continue
+            out += [f"**{label}**", ""]
+            for i in ks:
+                n += 1
+                out.append(f"{n}. {line(i)}")
+            out.append("")
     open(BOARD, "w").write("\n".join(out))
     return BOARD
 
