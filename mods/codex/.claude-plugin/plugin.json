@@ -1,0 +1,1 @@
+{ "name": "codex", "version": "0.1.0", "description": "/codex [model] <prompt>: run OpenAI Codex CLI and show its answer in a pane", "types": "./types/index.d.ts" }

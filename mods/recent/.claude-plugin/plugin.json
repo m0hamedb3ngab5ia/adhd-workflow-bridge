@@ -1,0 +1,1 @@
+{ "name": "recent", "version": "0.1.0", "description": "/recent: every active Code session newest-first in one flat list, ignoring sidebar sections", "types": "./types/index.d.ts" }
