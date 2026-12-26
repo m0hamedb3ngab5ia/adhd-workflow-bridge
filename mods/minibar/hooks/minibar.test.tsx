@@ -47,6 +47,8 @@ test('a closed pane becomes a chip with live status, and a click reopens it', as
   await tick()
   expect((await ui.find({ key: 'open-b' }))?.text).toBe('🔵 Bee')
 
+  expect(await ui.find({ type: 'Text', text: /^Minimized:$/ })).toBeDefined()
+
   state = 'unread'
   await tick()
   expect((await ui.find({ key: 'open-b' }))?.text).toBe('🟢 Bee')

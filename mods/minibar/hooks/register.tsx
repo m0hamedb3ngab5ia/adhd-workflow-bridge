@@ -149,17 +149,25 @@ export const register: Register = on => {
     return (
       <Box flexWrap="wrap" gap="sm">
         {err ? <Text color="error">minibar: {err}</Text> : null}
+        {list.some(c => !c.isOpen) ? <Text bold>Minimized:</Text> : null}
         {list.map(c =>
           c.isOpen ? (
             <Button key={`min-${c.id}`} label={`Minimize ${chipLabel(c)}`} onPress={() => minimize($, c)} />
           ) : (
             <Box key={c.id}>
-              <Button key={`open-${c.id}`} label={chipLabel(c)} onPress={() => restore($, c)} />
+              <Button key={`open-${c.id}`} variant="primary" label={chipLabel(c)} onPress={() => restore($, c)} />
               <Button key={`drop-${c.id}`} plain label="×" onPress={() => dismiss($, c.id)} />
             </Box>
           ),
         )}
       </Box>
     )
+  })
+
+  // First of the rows above the prompt, so other mods' rows do not bury the chips.
+  on('ui.render', { component: 'AbovePromptList', surface: 'desktop' }, ($, e, next) => {
+    const isMine = (r: { plugin: string }) => r.plugin === 'minibar'
+    const rows = [...e.props.rows.filter(isMine), ...e.props.rows.filter(r => !isMine(r))]
+    return next({ ...e, props: { ...e.props, rows } })
   })
 }

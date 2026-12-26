@@ -1,1 +1,1 @@
-{ "name": "minibar", "version": "0.2.0", "description": "Close a split pane and it becomes a chip with live status above the prompt; click the chip to bring it back", "types": "./types/index.d.ts" }
+{ "name": "minibar", "version": "0.2.1", "description": "Close a split pane and it becomes a chip with live status above the prompt; click the chip to bring it back", "types": "./types/index.d.ts" }
