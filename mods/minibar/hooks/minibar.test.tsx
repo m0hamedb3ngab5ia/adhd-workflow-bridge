@@ -26,6 +26,7 @@ test('a closed pane becomes a chip with live status, and a click reopens it', as
         this_session: { on_screen: true },
       }
     else if (e.tool === 'list_sessions') out = [{ sessionId: 'b', title: '🟡 Bee', state }, { sessionId: 'c', title: 'Sea', state }]
+    else if (e.tool === 'close_split') { panes = panes.filter(p => p !== e.args.session_id); out = 'Closed' }
     else { opened.push(e.args); panes = [...panes, e.args.session_id]; out = 'Opened' }
     return { value: { isError: false, content: [{ type: 'text', text: JSON.stringify(out) }] } } as any
   })
@@ -53,5 +54,9 @@ test('a closed pane becomes a chip with live status, and a click reopens it', as
   await ui.press({ key: 'open-b' })
   expect(opened).toEqual([{ session_id: 'b', target: 'split' }])
   expect(await ui.find({ key: 'open-b' })).toBe(undefined as any)
+  await ui.press({ key: 'min-b' }) // the pane this chat opened can be minimized here
+  expect(panes).toEqual(['me', 'c'])
+  expect((await ui.find({ key: 'open-b' }))?.text).toBe('🟢 Bee')
+  expect(await ui.find({ key: 'min-b' })).toBe(undefined as any)
   await ui.unmount()
 })

@@ -4,8 +4,9 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { Chip } from '../types'
 
 // Closing a split pane minimizes it: its session becomes a chip above the prompt.
-// No tool closes a pane the person arranged, or places one in a chosen cell, so the
-// pane's own close button is the minimize button and the app picks the cell on restore.
+// The app lets a chat close only panes that chat opened, so a pane reopened from a chip
+// gets a minimize button here; one the person arranged is closed by hand the first time.
+// No tool places a pane in a chosen cell: the app picks it on restore.
 // port: desktop app only; panes exist nowhere else.
 
 type Pane = { id: string; col: number; row: number }
@@ -13,6 +14,8 @@ type Pane = { id: string; col: number; row: number }
 const POLL_MS = 4000
 const KEY = 'minimized'
 const chips = atom({ plugin: 'minibar', key: 'chips' } as const, [] as Chip[])
+// Panes this chat opened from a chip: the only ones close_split takes from it.
+const opened = atom({ plugin: 'minibar', key: 'opened' } as const, [] as string[])
 const error = atom({ plugin: 'minibar', key: 'error' } as const, '')
 
 const LIGHT: Record<string, string> = {
@@ -78,12 +81,17 @@ async function refresh($: EngineInterface) {
         w => !now.some(n => n.id === w.id),
       ),
     )
+    const mine = await read($, opened)
+    const listed = [
+      ...held.map(h => ({ ...h, isOpen: false })),
+      ...now.filter(n => mine.includes(n.id)).map(n => ({ ...n, isOpen: true })),
+    ]
     let next: Chip[] = []
-    if (held.length > 0) {
+    if (listed.length > 0) {
       const all: any[] = JSON.parse(
         await callApp($, 'ccd_session_mgmt', 'list_sessions', { limit: 500 }),
       )
-      next = held.flatMap(h => {
+      next = listed.flatMap(h => {
         const s = all.find(a => a.sessionId === h.id)
         return s ? [{ ...h, title: String(s.title ?? 'Untitled'), state: String(s.state ?? '') }] : []
       })
@@ -101,11 +109,23 @@ async function refresh($: EngineInterface) {
 async function restore($: EngineInterface, c: Chip) {
   try {
     const said = await callApp($, 'ccd_window', 'open_session_in', { session_id: c.id, target: 'split' })
+    await update($, opened, ids => [...ids.filter(id => id !== c.id), c.id])
     await refresh($)
     // The app answers a refusal as plain words too: still a chip = it did not open.
-    if ((await read($, chips)).some(x => x.id === c.id)) $.ui.toast(said.slice(0, 200))
+    if ((await read($, chips)).some(x => x.id === c.id && !x.isOpen)) $.ui.toast(said.slice(0, 200))
   } catch (x) {
     $.ui.toast(`Could not reopen: ${String(x instanceof Error ? x.message : x).slice(0, 160)}`)
+  }
+}
+
+async function minimize($: EngineInterface, c: Chip) {
+  try {
+    const said = await callApp($, 'ccd_window', 'close_split', { session_id: c.id })
+    await refresh($)
+    if ((await read($, chips)).some(x => x.id === c.id && x.isOpen)) $.ui.toast(said.slice(0, 200))
+  } catch (x) {
+    // The app forgets who opened a pane on restart, and keeps one with unsaved work.
+    $.ui.toast(`Close this pane by hand: ${String(x instanceof Error ? x.message : x).slice(0, 160)}`)
   }
 }
 
@@ -129,12 +149,16 @@ export const register: Register = on => {
     return (
       <Box flexWrap="wrap" gap="sm">
         {err ? <Text color="error">minibar: {err}</Text> : null}
-        {list.map(c => (
-          <Box key={c.id}>
-            <Button key={`open-${c.id}`} label={chipLabel(c)} onPress={() => restore($, c)} />
-            <Button key={`drop-${c.id}`} plain label="×" onPress={() => dismiss($, c.id)} />
-          </Box>
-        ))}
+        {list.map(c =>
+          c.isOpen ? (
+            <Button key={`min-${c.id}`} label={`Minimize ${chipLabel(c)}`} onPress={() => minimize($, c)} />
+          ) : (
+            <Box key={c.id}>
+              <Button key={`open-${c.id}`} label={chipLabel(c)} onPress={() => restore($, c)} />
+              <Button key={`drop-${c.id}`} plain label="×" onPress={() => dismiss($, c.id)} />
+            </Box>
+          ),
+        )}
       </Box>
     )
   })
