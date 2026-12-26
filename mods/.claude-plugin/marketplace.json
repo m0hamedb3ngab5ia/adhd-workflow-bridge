@@ -1,1 +1,1 @@
-{ "name": "adhd-workflow-bridge", "owner": { "name": "adhd-workflow-bridge" }, "plugins": [{ "name": "inbox", "source": "./inbox" }, { "name": "recent", "source": "./recent" }, { "name": "codex", "source": "./codex" }, { "name": "minibar", "source": "./minibar" }] }
+{ "name": "adhd-workflow-bridge", "owner": { "name": "adhd-workflow-bridge" }, "plugins": [{ "name": "inbox", "source": "./inbox" }, { "name": "recent", "source": "./recent" }, { "name": "codex", "source": "./codex" }] }
