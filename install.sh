@@ -15,11 +15,12 @@ import json, sys
 path, hook, report = sys.argv[1], sys.argv[2], sys.argv[3]
 d = json.load(open(path))
 cmd = f'python3 "{hook}"'
-stop = d.setdefault("hooks", {}).setdefault("Stop", [])
-for m in stop:  # drop older copies of this hook from any location
-    m["hooks"] = [h for h in m.get("hooks", []) if "inbox-capture.py" not in h.get("command", "")]
-stop[:] = [m for m in stop if m.get("hooks")]
-stop.append({"hooks": [{"type": "command", "command": cmd}]})
+for event in ("Stop", "UserPromptSubmit"):  # save at the end of a turn, hand over what's still open at the start of the next
+    ms = d.setdefault("hooks", {}).setdefault(event, [])
+    for m in ms:  # drop older copies of this hook from any location
+        m["hooks"] = [h for h in m.get("hooks", []) if "inbox-capture.py" not in h.get("command", "")]
+    ms[:] = [m for m in ms if m.get("hooks")]
+    ms.append({"hooks": [{"type": "command", "command": cmd}]})
 # SessionStart: show up to 3 open items that are due or belong to this repo.
 ss = d["hooks"].setdefault("SessionStart", [])
 for m in ss:

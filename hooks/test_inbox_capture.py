@@ -37,3 +37,25 @@ print("ok")
 assert ic.strip_notes("fix the bug\n\n[inbox: this arrived mid-turn. Decide now (one line).]\n[voice: if this asks for text, follow the voice skill.]") == "fix the bug"
 assert ic.strip_notes("keep [brackets] here") == "keep [brackets] here"
 print("ok strip_notes")
+
+# a finished reply is never blocked; what is left open is handed over once, at the start of the next turn
+import json, subprocess, sys, tempfile
+with tempfile.TemporaryDirectory() as t:
+    log, env = os.path.join(t, "t.jsonl"), {**os.environ, "INBOX_DIR": t, "INBOX_QUEUE": os.path.join(t, "queue.md")}
+    with open(log, "w") as f:
+        f.write(json.dumps({"type": "user", "message": {"content": "do A"}}) + "\n")
+        f.write(json.dumps({"type": "queue-operation", "reason": "absorbed_mid_turn", "commandUuid": "abcdef1234", "content": "also do B"}) + "\n")
+        f.write(json.dumps({"type": "queue-operation", "reason": "absorbed_mid_turn", "commandUuid": "fedcba4321", "content": "and C"}) + "\n")
+
+    def hook(event):
+        r = subprocess.run([sys.executable, spec.origin], env=env, text=True, capture_output=True, check=True,
+                           input=json.dumps({"hook_event_name": event, "session_id": "sess1234", "transcript_path": log, "last_assistant_message": "ok"}))
+        return r.stdout
+    assert hook("Stop") == ""
+    q = open(env["INBOX_QUEUE"]).read()
+    assert q.count("- [ ]") == 2
+    open(env["INBOX_QUEUE"], "w").write(q.replace("- [ ] abcdef12", "- [x] abcdef12"))
+    told = hook("UserPromptSubmit")
+    assert "and C" in told and "also do B" not in told and "block" not in told
+    assert hook("UserPromptSubmit") == "" and hook("Stop") == ""
+print("ok no block")

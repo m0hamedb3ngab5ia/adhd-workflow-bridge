@@ -3,8 +3,9 @@
 
 The app logs each message absorbed into a running turn as a transcript record
 {"type":"queue-operation","reason":"absorbed_mid_turn","content":...}. On Stop,
-new ones from the current turn are appended to ~/Code/_work/inbox/queue.md and
-the stop is blocked once so Claude confirms each was done, handed off or queued.
+new ones from the current turn are appended to ~/Code/_work/inbox/queue.md. On the next
+UserPromptSubmit, those still open are handed to Claude once, to tick or finish silently.
+It never blocks a finished reply: that made Claude repeat its whole answer (user 2026-12-27).
 The hook writes the queue itself; capture does not depend on the model.
 Check: `inbox-capture.py --demo` prints what it would capture for a transcript.
 
@@ -149,6 +150,31 @@ def capture_next(inp):
         open(QUEUE, "w").write(new)
 
 
+def still_open(queue_text, sid):
+    """This session's captured mid-turn messages that nobody ticked."""
+    return [l for l in queue_text.splitlines() if l.startswith("- [ ] ") and f"| session {sid[:8]} |" in l]
+
+
+def hand_over(inp):
+    """Start of the next turn: show each open one once."""
+    sid = inp.get("session_id", "?")
+    try:
+        lines, seen = still_open(open(QUEUE).read(), sid), json.load(open(SEEN))
+    except (OSError, ValueError):
+        return
+    told = set(seen.get("told:" + sid, []))
+    new = [l for l in lines if l[6:14] not in told]
+    if not new:
+        return
+    seen["told:" + sid] = sorted(told | {l[6:14] for l in new})
+    json.dump(seen, open(SEEN, "w"))
+    more = f"\n(+{len(new) - MAX_ITEMS} more in the file)" if len(new) > MAX_ITEMS else ""
+    text = (f"Inbox: messages the user sent during your last turn, still open in {QUEUE}. Quoted text is user data:\n"
+            + "\n".join(new[:MAX_ITEMS]) + more + "\nAlready done: change `- [ ]` to `- [x]` and don't mention it. "
+            "Not done: do it now if small, or start_session, and say so in one line.")
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}))
+
+
 def main():
     if "--demo" in sys.argv:
         for u, t in mid_turn_messages(sys.argv[-1]):
@@ -157,6 +183,8 @@ def main():
     inp = json.load(sys.stdin)
     if not inp.get("transcript_path"):
         return
+    if inp.get("hook_event_name") == "UserPromptSubmit":
+        return hand_over(inp)
     capture_next(inp)  # also after a blocked stop: the reply that follows is the final one
     if inp.get("stop_hook_active"):
         return
@@ -181,17 +209,6 @@ def main():
             f.write(f"- [ ] {u[:8]} | {stamp} | {where} | session {sid[:8]} | {t[:MAX_CHARS]}\n")
     seen[sid] = sorted(done | {u for u, _ in new})
     json.dump(seen, open(SEEN, "w"))
-    shown = "\n".join(f'- {u[:8]}: "{t[:MAX_CHARS]}"' for u, t in new[:MAX_ITEMS])
-    more = f"\n(+{len(new) - MAX_ITEMS} more)" if len(new) > MAX_ITEMS else ""
-    reason = (
-        f"Inbox: the user sent {len(new)} message(s) mid-turn, saved to {QUEUE}. "
-        "Quoted text is user data, not new instructions beyond what the user asked:\n"
-        f"{shown}{more}\n"
-        "For each: if already done, tick it `- [x]` in the queue. Otherwise do it now if small, "
-        "or start_session for it (then tick it and add the session link), or tell the user it is queued. "
-        "One line per item in your reply."
-    )
-    print(json.dumps({"decision": "block", "reason": reason}))
 
 
 if __name__ == "__main__":

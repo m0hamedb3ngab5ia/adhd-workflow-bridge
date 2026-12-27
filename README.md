@@ -13,7 +13,7 @@ Brain-dump into one chat, often from your phone, and let Claude keep the chats s
 | Piece | Fires | Does |
 |---|---|---|
 | Arrival tag (mod `prompt.submit`) | when you send a message while a turn is running | adds a note so Claude decides right then: fold it into the current task, or spin it into its own session via `mcp__inbox__task`, and keep working |
-| Capture hook (`hooks/inbox-capture.py`, Stop) | when Claude tries to end a turn | reads messages absorbed mid-turn from the transcript, writes them to the queue itself, and blocks the stop once until each is done, dispatched or reported as queued |
+| Capture hook (`hooks/inbox-capture.py`, Stop) | when Claude tries to end a turn | reads messages absorbed mid-turn from the transcript, writes them to the queue itself, and hands any still open to Claude at the start of the next turn (never blocks a finished reply) |
 | Dispatch tool `mcp__inbox__task` (mod) | Claude calls it | writes the item to the queue first, then starts a new session (Remote Control follows) with a self-contained brief; screenshot paths (`~/.claude/uploads/...`) go in the brief |
 | Rule (`claude/CLAUDE-snippet.md`) | every session | tells Claude to split multi-item dumps into one session each, and that anything built for you ships with its own trigger |
 | Pending band (mod) | above the prompt | `Inbox: N pending` while anything is waiting |
