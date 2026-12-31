@@ -134,11 +134,24 @@ def update_next(queue_text, sid, you, cwd, stamp):
     return "\n".join(keep) + "\n"
 
 
+TEMP = ("/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/")
+
+
 def is_test_run(path):
     """A scripted chat, not one of the user's: nothing saved on disk (`claude -p --no-session-persistence`), or started
-    in a temp folder. Reads the transcript's folder, not cwd: a real chat may `cd` into its scratchpad."""
-    start = os.path.basename(os.path.dirname(path))
-    return not os.path.exists(path) or start.startswith(("-private-tmp", "-tmp", "-private-var-folders", "-var-folders"))
+    in a temp folder. Reads the first cwd in the transcript, not the current one: a real chat may `cd` into its scratchpad."""
+    try:
+        with open(path) as f:
+            for line in f:
+                try:
+                    cwd = json.loads(line).get("cwd")
+                except ValueError:
+                    continue
+                if cwd:
+                    return (cwd.rstrip("/") + "/").startswith(TEMP)
+    except OSError:
+        return True
+    return False
 
 
 def capture_next(inp):

@@ -62,17 +62,19 @@ print("ok no block")
 
 # scripted test chats leave no to-do; a real chat that moved into its scratchpad still does
 with tempfile.TemporaryDirectory() as t:
-    def queued(folder, saved=True, cwd="/private/tmp/x/scratchpad"):
-        p, queue = os.path.join(t, folder, "s.jsonl"), os.path.join(t, "queue.md")
-        os.makedirs(os.path.dirname(p), exist_ok=True)
+    def queued(start, saved=True):
+        p, queue = os.path.join(t, "s.jsonl"), os.path.join(t, "queue.md")
+        if os.path.exists(p):
+            os.remove(p)
         if saved:
-            open(p, "w").close()
+            with open(p, "w") as f:
+                f.write('{"type": "summary"}\n' + json.dumps({"cwd": start}) + "\n" + json.dumps({"cwd": "/private/tmp/x/scratchpad"}) + "\n")
         open(queue, "w").close()
         subprocess.run([sys.executable, spec.origin], env={**os.environ, "INBOX_DIR": t, "INBOX_QUEUE": queue}, text=True, check=True,
-                       input=json.dumps({"hook_event_name": "Stop", "session_id": "sess1234", "transcript_path": p, "cwd": cwd,
-                                         "last_assistant_message": "Next:\n- You: merge PR 12\n"}))
+                       input=json.dumps({"hook_event_name": "Stop", "session_id": "sess1234", "transcript_path": p,
+                                         "cwd": "/private/tmp/x/scratchpad", "last_assistant_message": "Next:\n- You: merge PR 12\n"}))
         return "merge PR 12" in open(queue).read()
-    assert queued("-Users-x-Code-keel")
-    assert not queued("-private-tmp-claude-501-s-1-scratchpad-ab-pages")
-    assert not queued("-Users-x-Code-repo", saved=False)
+    assert queued("/Users/x/Code/keel") and queued("/tmp-tools")
+    assert not queued("/private/tmp/claude-501/s/1/scratchpad/ab-pages") and not queued("/tmp")
+    assert not queued("/Users/x/Code/repo", saved=False)
 print("ok test chats")
