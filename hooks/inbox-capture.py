@@ -12,6 +12,7 @@ Check: `inbox-capture.py --demo` prints what it would capture for a transcript.
 It also keeps one open queue item per session for the user's own next step: the `You:` part
 under `Next:` in the final reply (global CLAUDE.md format). Then a chat can be archived without
 burying a task. A later reply replaces that item; "You: nothing" ticks it. Test: test_inbox_capture.py.
+Scripted test chats are skipped (is_test_run): 217 of their made-up steps landed here on 2026-12-30/31.
 """
 import json, os, re, sys, time
 
@@ -133,6 +134,13 @@ def update_next(queue_text, sid, you, cwd, stamp):
     return "\n".join(keep) + "\n"
 
 
+def is_test_run(path):
+    """A scripted chat, not one of the user's: nothing saved on disk (`claude -p --no-session-persistence`), or started
+    in a temp folder. Reads the transcript's folder, not cwd: a real chat may `cd` into its scratchpad."""
+    start = os.path.basename(os.path.dirname(path))
+    return not os.path.exists(path) or start.startswith(("-private-tmp", "-tmp", "-private-var-folders", "-var-folders"))
+
+
 def capture_next(inp):
     try:
         you = you_part(last_reply(inp))
@@ -185,7 +193,8 @@ def main():
         return
     if inp.get("hook_event_name") == "UserPromptSubmit":
         return hand_over(inp)
-    capture_next(inp)  # also after a blocked stop: the reply that follows is the final one
+    if not is_test_run(inp["transcript_path"]):
+        capture_next(inp)  # also after a blocked stop: the reply that follows is the final one
     if inp.get("stop_hook_active"):
         return
     try:
