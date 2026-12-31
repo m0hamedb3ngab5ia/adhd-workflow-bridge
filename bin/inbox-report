@@ -122,6 +122,14 @@ def ask(prompt):
     return subprocess.run([claude, "-p", "--model", "haiku", "--strict-mcp-config", "--setting-sources", "", prompt], capture_output=True, text=True, timeout=90).stdout
 
 
+def save(path, text):
+    """Swap the file in whole: refreshes overlap, and two writing in place left titles.json broken (2026-12-31)."""
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
 def titles(its):
     """Plain titles for the board; new items get one from ask(), cached in titles.json. Falls back to raw text."""
     t = json.load(open(TITLES)) if os.path.exists(TITLES) else {}
@@ -133,7 +141,7 @@ def titles(its):
             got = {k: v for k, v in got.items() if isinstance(v, list) and len(v) == 2}
             cur = json.load(open(TITLES)) if os.path.exists(TITLES) else {}   # re-read: hand edits made during ask() win
             t = {**got, **cur}
-            json.dump(t, open(TITLES, "w"), indent=1, ensure_ascii=False)
+            save(TITLES, json.dumps(t, indent=1, ensure_ascii=False))
         except Exception:
             pass
     raw = lambda i: [i["type"] if i["type"] in dict(KINDS) else "do",
@@ -185,7 +193,7 @@ def board():
         out.append("")
     for g in order:
         n = section(g, n)
-    open(BOARD, "w").write("\n".join(out))
+    save(BOARD, "\n".join(out))
     return BOARD
 
 
