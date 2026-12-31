@@ -59,3 +59,22 @@ with tempfile.TemporaryDirectory() as t:
     assert "and C" in told and "also do B" not in told and "block" not in told
     assert hook("UserPromptSubmit") == "" and hook("Stop") == ""
 print("ok no block")
+
+# scripted test chats leave no to-do; a real chat that moved into its scratchpad still does
+with tempfile.TemporaryDirectory() as t:
+    def queued(start, saved=True):
+        p, queue = os.path.join(t, "s.jsonl"), os.path.join(t, "queue.md")
+        if os.path.exists(p):
+            os.remove(p)
+        if saved:
+            with open(p, "w") as f:
+                f.write('{"type": "summary"}\n' + json.dumps({"cwd": start}) + "\n" + json.dumps({"cwd": "/private/tmp/x/scratchpad"}) + "\n")
+        open(queue, "w").close()
+        subprocess.run([sys.executable, spec.origin], env={**os.environ, "INBOX_DIR": t, "INBOX_QUEUE": queue}, text=True, check=True,
+                       input=json.dumps({"hook_event_name": "Stop", "session_id": "sess1234", "transcript_path": p,
+                                         "cwd": "/private/tmp/x/scratchpad", "last_assistant_message": "Next:\n- You: merge PR 12\n"}))
+        return "merge PR 12" in open(queue).read()
+    assert queued("/Users/x/Code/keel") and queued("/tmp-tools")
+    assert not queued("/private/tmp/claude-501/s/1/scratchpad/ab-pages") and not queued("/tmp")
+    assert not queued("/Users/x/Code/repo", saved=False)
+print("ok test chats")
