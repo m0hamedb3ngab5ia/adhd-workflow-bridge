@@ -10,6 +10,7 @@ with tempfile.TemporaryDirectory() as d:
     for name, text in old.items():
         with open(path(name), "w") as f:
             f.write(text)
+        os.chmod(path(name), 0o600)
     with open(path("queue.md"), "w") as f:
         f.write("- [ ] bbbbbbbb | 2026-12-31 08:49 | keel | remember | do: ship it @keel\n")
     with open(path("ask"), "w") as f:                      # stands in for the model
@@ -24,6 +25,8 @@ with tempfile.TemporaryDirectory() as d:
         with f:
             assert f.read() == old[name], f"{name} was written in place"
 
+    for name in old:
+        assert os.stat(path(name)).st_mode & 0o777 == 0o600, f"{name} lost its owner-only mode"
     with open(path("titles.json")) as f:
         assert set(json.load(f)) == {"aaaaaaaa", "bbbbbbbb"}
     with open(path("BOARD.md")) as f:

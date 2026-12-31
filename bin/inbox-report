@@ -12,7 +12,7 @@ Repos: $INBOX_REPOS (comma list, e.g. "api,web"); unset = every repo under ~/Cod
   inbox-report --board    write BOARD.md: every open item grouped by project, numbered straight through
 Item text may start with a type (do: test: wait: remind: idea:) and carry @YYYY-MM-DD / @repo.
 """
-import json, os, re, statistics, subprocess, sys, time
+import json, os, re, shutil, statistics, subprocess, sys, time
 from collections import Counter
 
 H = os.path.expanduser
@@ -125,8 +125,10 @@ def ask(prompt):
 def save(path, text):
     """Swap the file in whole: refreshes overlap, and two writing in place left titles.json broken (2026-12-31)."""
     tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w") as f:
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:   # private notes: owner-only unless the file says otherwise
         f.write(text)
+    if os.path.exists(path):
+        shutil.copymode(path, tmp)
     os.replace(tmp, path)
 
 
